@@ -82,4 +82,5 @@ workflow are in `~/.claude/CLAUDE.md`.
 - [x] Converter: .psg/.ym/.vtx input, period scaling, compression (readers untested: no files yet)
 - [x] Converter: .ay input (Z80 emulation)
 - [x] Z80 player + .P output, tested in ZEsarUX (emucheck: AY writes match the stream)
-- [ ] Plays on the real ZX81 + ZXEightyZON, loaded from TouchDuino
+- [x] Plays on the real ZX81 + ZXEightyZON, loaded from TouchDuino 2026-12-14 (Afterburner song 1,
+      pitch right at 1.625 MHz)
