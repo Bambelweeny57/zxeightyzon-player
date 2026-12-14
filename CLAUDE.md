@@ -82,4 +82,12 @@ workflow are in `~/.claude/CLAUDE.md`.
 - [x] Converter: .psg/.ym/.vtx input, period scaling, compression (readers untested: no files yet)
 - [x] Converter: .ay input (Z80 emulation)
 - [x] Z80 player + .P output, tested in ZEsarUX (emucheck: AY writes match the stream)
-- [ ] Plays on the real ZX81 + ZXEightyZON, loaded from TouchDuino
+- [x] Plays on the real ZX81 + ZXEightyZON, loaded from TouchDuino 2026-12-14 (Afterburner song 1,
+      pitch right at 1.625 MHz)
+
+## Ideas for later (user, 2026-12-14; to think about at the weekend)
+- Run .ay files on the ZX81 itself, converting in real time (the tune's own Z80 player on the
+  ZX81: relocation from 0xC000+ into 16K, Spectrum ports 0xFFFD/0xBFFD to 0xDF/0x0F (careful:
+  C = 0xFD on the ZX81 turns the NMI off), period scaling, IX/AF' clash with SLOW mode).
+  Would also handle tunes like D.N.A. Warrior.
+- Three-channel level bars on screen (volumes R8-R10 per frame).
