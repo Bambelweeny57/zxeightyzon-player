@@ -1,3 +1,7 @@
 __pycache__/
 build/
 *.bak
+# Tunes are copyrighted game music: kept locally, never pushed
+tunes/
+# ZEsarUX writes this into the working folder
+zesarux_index_menu.idx
