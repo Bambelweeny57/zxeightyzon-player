@@ -103,7 +103,7 @@ workflow are in `~/.claude/CLAUDE.md`.
 - [x] Plays on the real ZX81 + ZXEightyZON, loaded from TouchDuino 2026-12-14 (Afterburner song 1,
       pitch right at 1.625 MHz)
 - [x] 9-stream player with level bars on the real ZX81, loaded from TouchDuino 2026-12-15
-      (Outrun - Magical Sound Shower and D.N.A. Warrior; picture, bars and music all good)
+      (Outrun - Magical Sound Shower, D.N.A. Warrior and Cybernoid 2 title; picture, bars and music all good)
 
 ## Ideas for later (user, 2026-12-14; to think about at the weekend)
 - Run .ay files on the ZX81 itself, converting in real time (the tune's own Z80 player on the

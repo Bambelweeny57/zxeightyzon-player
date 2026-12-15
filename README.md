@@ -78,7 +78,7 @@ The stream format is described at the top of [tools/ayconv.py](tools/ayconv.py).
 
 ## Tunes that fit
 
-All of these have been built as 16K `.P` files. Outrun's "Magical Sound Shower", D.N.A. Warrior and Afterburner have been played on the real ZX81.
+All of these have been built as 16K `.P` files. Outrun's "Magical Sound Shower", D.N.A. Warrior, Afterburner and Cybernoid 2's "Title & In-Game" have been played on the real ZX81.
 
 | Game | Songs | `.P` size |
 |---|---|---|
@@ -92,6 +92,20 @@ All of these have been built as 16K `.P` files. Outrun's "Magical Sound Shower",
 | Space Harrier 2 | Songs 1 to 5 | 2.2 to 3.4 KB |
 
 A `.P` can be up to about 15.5 KB. Beeper-only tunes have nothing for the AY chip to play.
+
+## Questions
+
+**Can I try it without the hardware?**
+Yes, in the ZEsarUX emulator, which plays the sound too. The command is under [Building a tune](#building-a-tune).
+
+**Will it work with a ZON X-81 or another AY board?**
+It should, if the board uses the ZON X-81's ports (`0xDF` to select a register, `0x0F` for data) and a 1.625 MHz sound clock. So far it has only been tested on the ZXEightyZON and in ZEsarUX. If you try another board, please [open an issue](https://github.com/Bambelweeny57/zxeightyzon-player/issues) and say how it went.
+
+**Where can I download the `.P` files?**
+There aren't any here, because the music isn't ours to give out. You can build your own from `.ay` files, with one command per tune.
+
+**A tune won't convert, or sounds wrong. What now?**
+First play the original `.ay` file in ZEsarUX's Spectrum 128 mode, as some tunes just sound like that. If the original is fine, [open an issue](https://github.com/Bambelweeny57/zxeightyzon-player/issues) with the name of the `.ay` file and the song number.
 
 ## Testing
 
