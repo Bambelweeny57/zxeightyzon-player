@@ -86,6 +86,12 @@ workflow are in `~/.claude/CLAUDE.md`.
 - Afterburner uses envelope mode without ever writing R13, so `silence` sets R13 = 0 first.
 - emucheck.py is slow (10-20 frames a second): give it time. Killing it early looks like a
   dropped ZRCP connection. `--port` lets several run at once.
+- The user's ZX81 runs about 2.3% fast, measured from iPad recordings of Outrun matched against
+  the stream: pitch +40 cents (AY clock about 1.66 MHz, so CPU about 3.33 MHz) and 51.8 frames/s.
+  Its clock is a 6.5 MHz resonator (board: `D:\Github\Repos\ZX81\zx81c`), so it runs at ~6.65 MHz.
+  A ZX81 at exactly 3.25 MHz gives 50.65 (310 lines x 207 T), so tunes always play a little
+  fast. The speed was the same in all 6 clips: no slowing down. Not worth correcting by default.
+- `video/` is git-ignored (recordings of the real machine).
 - Player state is at 0x7D00 (not in the .P), so the .P must end by 0x7C80 (ASSERT).
 - Afterburner song 2 sounds odd, but the same in the original .ay; dropped by the user.
 
@@ -96,7 +102,8 @@ workflow are in `~/.claude/CLAUDE.md`.
 - [x] Z80 player + .P output, tested in ZEsarUX (emucheck: AY writes match the stream)
 - [x] Plays on the real ZX81 + ZXEightyZON, loaded from TouchDuino 2026-12-14 (Afterburner song 1,
       pitch right at 1.625 MHz)
-- [ ] 9-stream player with level bars (2026-12-15) on the real ZX81: so far only tested in ZEsarUX
+- [x] 9-stream player with level bars on the real ZX81, loaded from TouchDuino 2026-12-15
+      (Outrun - Magical Sound Shower and D.N.A. Warrior; picture, bars and music all good)
 
 ## Ideas for later (user, 2026-12-14; to think about at the weekend)
 - Run .ay files on the ZX81 itself, converting in real time (the tune's own Z80 player on the
