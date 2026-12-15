@@ -77,7 +77,15 @@ workflow are in `~/.claude/CLAUDE.md`.
 - 2026-12-15: 9 separate streams instead of whole frames made tunes 3 to 5 times smaller,
   because tunes repeat per channel (Afterburner 1: 5.3K to 1.3K; Outrun 1: 24.6K to 5.7K;
   D.N.A. Warrior: 39K to 8.6K, so it fits after all). All the music in `tunes/` now fits.
-- Player timing in ZEsarUX: 0 late frames in 4000 for Outrun 2 and D.N.A. Warrior.
+- Player timing in ZEsarUX with the level bars: 0 late frames in 4000 for each of 7 tunes.
+- Marauder's title tune sounds fuzzy (noise on channel C), but so does the original .ay.
+- Level bars (2026-12-15): `bars` in player.asm draws A, B, C as 16-step bars in rows 12-19 after
+  the music of each frame: up at once, down one step per frame. Muted channels and finished
+  envelopes show nothing, repeating envelopes show full. The layout is also in ayconv.py (BAR_*);
+  simcheck.py checks the bars every frame. The user likes the look and timing (Outrun, ZEsarUX).
+- Afterburner uses envelope mode without ever writing R13, so `silence` sets R13 = 0 first.
+- emucheck.py is slow (10-20 frames a second): give it time. Killing it early looks like a
+  dropped ZRCP connection. `--port` lets several run at once.
 - Player state is at 0x7D00 (not in the .P), so the .P must end by 0x7C80 (ASSERT).
 - Afterburner song 2 sounds odd, but the same in the original .ay; dropped by the user.
 
@@ -88,10 +96,9 @@ workflow are in `~/.claude/CLAUDE.md`.
 - [x] Z80 player + .P output, tested in ZEsarUX (emucheck: AY writes match the stream)
 - [x] Plays on the real ZX81 + ZXEightyZON, loaded from TouchDuino 2026-12-14 (Afterburner song 1,
       pitch right at 1.625 MHz)
-- [ ] 9-stream player (2026-12-15) on the real ZX81: so far only tested in ZEsarUX
+- [ ] 9-stream player with level bars (2026-12-15) on the real ZX81: so far only tested in ZEsarUX
 
 ## Ideas for later (user, 2026-12-14; to think about at the weekend)
 - Run .ay files on the ZX81 itself, converting in real time (the tune's own Z80 player on the
   ZX81: relocation from 0xC000+ into 16K, Spectrum ports 0xFFFD/0xBFFD to 0xDF/0x0F (careful:
   C = 0xFD on the ZX81 turns the NMI off), period scaling, IX/AF' clash with SLOW mode).
-- Three-channel level bars on screen (volumes R8-R10 per frame).

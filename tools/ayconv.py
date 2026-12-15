@@ -399,6 +399,10 @@ def zx81_text(text, inverse=False, width=32):
     return bytes(c | 0x80 if inverse else c for c in codes)
 
 
+# Level bars: 3 bars, 8 rows high, drawn by the player; must match player.asm
+BAR_ROW, BAR_COLUMN, BAR_STEP, BAR_WIDTH = 19, 2, 10, 7
+
+
 def screen(tune, nframes, loop, size):
     rows = [zx81_text("")] * 24
     rows[0] = zx81_text("   ZXEIGHTYZON AY PLAYER        ", inverse=True)
@@ -408,6 +412,10 @@ def screen(tune, nframes, loop, size):
     secs = nframes // 50
     rows[8] = zx81_text(f"LENGTH {secs // 60}:{secs % 60:02d}  LOOP AT {loop // 50 // 60}:{loop // 50 % 60:02d}")
     rows[9] = zx81_text(f"{nframes} FRAMES, {size} BYTES")
+    labels = [" "] * 32
+    for ch in range(3):
+        labels[BAR_COLUMN + ch * BAR_STEP + BAR_WIDTH // 2] = "ABC"[ch]
+    rows[BAR_ROW + 1] = zx81_text("".join(labels))
     rows[22] = zx81_text("PRESS ANY KEY TO STOP")
     return b"".join(rows)
 
