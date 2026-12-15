@@ -83,14 +83,18 @@ start:
         jr nz,.release
 
         call init
+        ld a,(FRAMES)
+        ld (last_frame),a
 
 .loop:
-        ld hl,FRAMES            ; wait for the next frame
-        ld a,(hl)
-.wait:  cp (hl)
-        jr z,.wait
+        ld hl,last_frame        ; wait until FRAMES moves on from the last frame played;
+        ld a,(FRAMES)           ; if we are ever late, the next one follows at once, so
+        cp (hl)                 ; the tempo doesn't slip
+        jr z,.loop
+        dec (hl)
 
-        call play_frame
+        call play_frame         ; music first, so the bars can't make it jitter
+        call bars
 
         ld hl,(LAST_K)          ; any key stops
         inc hl
@@ -98,7 +102,7 @@ start:
         or l
         jr z,.loop
 
-silence:                        ; mixer: all off; volumes 0
+silence:                        ; mixer: all off; volumes 0; no envelope running
         ld a,7
         out (AY_LATCH),a
         ld a,0x3F
@@ -112,7 +116,13 @@ silence:                        ; mixer: all off; volumes 0
         ld a,c
         inc a
         djnz .vol
+        ld a,13                 ; some tunes (Afterburner) use envelope mode without ever
+        out (AY_LATCH),a        ; setting a shape: don't let them inherit an old one
+        xor a
+        out (AY_DATA),a
         ret
+
+last_frame: db 0
 
 ; Per-stream state, in one page above the program (not part of the .P file):
 ;   +0 frames to wait   +1 first register   +2 stream pointer
@@ -122,9 +132,17 @@ WORK        equ 0x7D00
 STREAMS     equ 9
 STACK_DEPTH equ 5               ; = MAX_DEPTH in tools/ayconv.py
 STATE_SIZE  equ 5 + STACK_DEPTH * 3
-        ASSERT STREAMS * STATE_SIZE < 256
+SHADOW      equ WORK + STREAMS * STATE_SIZE     ; copy of the AY registers (0-13)
+LEVELS      equ SHADOW + 14                     ; heights of the 3 bars on screen
+        ASSERT LEVELS + 3 <= WORK + 256
 
 init:
+        ld hl,SHADOW
+        ld b,14 + 3
+.clear: ld (hl),0
+        inc l
+        djnz .clear
+
         ld hl,WORK
         ld de,song_header
         ld bc,stream_regs
@@ -173,7 +191,7 @@ play_frame:
         or a
         jr z,.active
         dec (hl)
-        jr .next
+        jp .next
 
 .active:
         inc l
@@ -244,9 +262,14 @@ play_frame:
         jr nc,.skip
         ld a,c
         out (AY_LATCH),a
+        push hl
+        add a,low SHADOW
+        ld l,a
         ld a,(de)
         inc de
         out (AY_DATA),a
+        ld (hl),a
+        pop hl
 .skip:  inc c
         ld a,b
         or a
@@ -286,6 +309,127 @@ play_frame:
         ld l,a
         cp STREAMS * STATE_SIZE
         jp nz,.stream
+        ret
+
+; ---------------------------------------------------------------- level bars
+
+BAR_ROW     equ 19              ; bottom row; must match BAR_* in tools/ayconv.py
+BAR_COLUMN  equ 2
+BAR_STEP    equ 10              ; columns from one bar to the next
+BAR_WIDTH   equ 7
+BAR_BOTTOM  equ dfile + 1 + BAR_ROW * 33 + BAR_COLUMN
+FULL        equ 0x80            ; black square
+HALF        equ 0x83            ; lower half black
+
+; Move the bars towards the volumes: up at once, down one step per frame. Heights are
+; 0-16 half characters. Only the parts that change are drawn.
+bars:
+        ld a,(SHADOW + 7)       ; C bits 0-2 = channel has both tone and noise off
+        ld b,a
+        rrca
+        rrca
+        rrca
+        and b
+        ld c,a
+        ld de,BAR_BOTTOM
+        ld hl,LEVELS
+.channel:
+        srl c
+        ld a,0
+        jr c,.target
+        push hl
+        ld a,l
+        add a,low (SHADOW + 8) - low LEVELS
+        ld l,a
+        ld a,(hl)
+        pop hl
+        and 0x1F
+        jr z,.target
+        cp 16
+        jr c,.volume
+        ld a,(SHADOW + 13)      ; envelope: full if the shape keeps going (8, 10-14)
+        cp 8
+        jr z,.envelope
+        cp 10
+        jr c,.ended
+        cp 15
+        jr c,.envelope
+.ended: xor a
+        jr .target
+.envelope:
+        ld a,15
+.volume:
+        inc a
+.target:
+        cp (hl)
+        jr z,.next
+        push bc
+        push de
+        push hl
+        jr c,.fall
+
+        ld b,a                  ; rise: fill from the old height to the new one
+        ld a,(hl)
+        ld (hl),b
+        srl a
+        ld c,a                  ; C = first row to fill
+        call .row
+        ld a,b
+        srl a                   ; A = full rows, carry = half a row on top
+        push af
+        sub c
+        jr z,.top
+        ld b,a
+.fill:  ld a,FULL
+        call .draw
+        add hl,de
+        djnz .fill
+.top:   pop af
+        ld a,HALF
+        call c,.draw
+        jr .drawn
+
+.fall:  dec (hl)
+        ld a,(hl)
+        srl a
+        push af
+        call .row
+        pop af
+        ld a,0
+        jr nc,.lower
+        ld a,HALF
+.lower: call .draw
+
+.drawn: pop hl
+        pop de
+        pop bc
+.next:  ld a,e
+        add a,BAR_STEP
+        ld e,a
+        jr nc,.same
+        inc d
+.same:  inc l
+        ld a,l
+        cp low (LEVELS + 3)
+        jr nz,.channel
+        ret
+
+.row:   ex de,hl                ; HL = address of row A of the bar at DE; DE = -33
+        ld de,-33
+        or a
+        ret z
+.up:    add hl,de
+        dec a
+        jr nz,.up
+        ret
+
+.draw:  push hl
+        DUP BAR_WIDTH - 1
+        ld (hl),a
+        inc hl
+        EDUP
+        ld (hl),a
+        pop hl
         ret
 
 ; ---------------------------------------------------------------- song

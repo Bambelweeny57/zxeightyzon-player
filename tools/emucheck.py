@@ -55,18 +55,40 @@ def expected_writes(song, nframes):
 
 
 def timing(z, nframes):
-    """Read FRAMES at each play_frame call: it must count down by exactly 1."""
-    sym = open(os.path.join(ROOT, "build", "player.sym")).read()
-    addr = int(sym.split("\nplay_frame: EQU 0x")[1].split()[0], 16)
-    z.cmd(f"set-breakpoint 1 PC={addr}")
-    last, late = None, []
-    for n in range(nframes):
-        z.cmd("run")
-        now = int(z.cmd("evaluate PEEK(16436)").split()[-1])
-        if last is not None and (last - now) & 0xFF != 1:
-            late.append((n, (last - now) & 0xFF))
-        last = now
-    print(f"timing: {nframes} frames, {len(late)} late {late[:10]}")
+    """Run at full speed, stopping only at a play_frame call that is late.
+
+    The player has then just set last_frame to the frame it is about to play, so it is
+    on time if FRAMES still has that value.
+    """
+    syms = open(os.path.join(ROOT, "build", "player.sym")).read()
+    play, last = (int(syms.split(f"\n{n}: EQU 0x")[1].split()[0], 16)
+                  for n in ("play_frame", "last_frame"))
+
+    def frames():
+        return int(z.cmd("evaluate PEEKW(16436)").split()[-1]) & 0x7FFF
+
+    # the breakpoint must work: the opposite condition has to stop at once
+    z.cmd(f"set-breakpoint 1 PC={play} AND PEEK({last})=PEEK(16436)")
+    if "Breakpoint fired" not in z.cmd("run"):
+        raise SystemExit("timing: the breakpoint doesn't fire")
+    z.cmd(f"set-breakpoint 1 PC={play} AND PEEK({last})<>PEEK(16436)")
+    done, late, now = 0, 0, frames()
+    while done < nframes:
+        z.s.sendall(b"run\n")
+        z.s.settimeout(10)
+        reply = b""
+        try:
+            while b"command@cpu-step> " not in reply:
+                reply += z.s.recv(65536)
+        except socket.timeout:          # nothing late for 10 s: interrupt it
+            z.s.settimeout(30)
+            z.s.sendall(b"\n")
+            reply += z._read().encode()
+        z.s.settimeout(30)
+        late += b"Breakpoint fired" in reply
+        before, now = now, frames()
+        done += (before - now) & 0x7FFF
+    print(f"timing: {done} frames, {late} late")
 
 
 def main():
@@ -74,6 +96,7 @@ def main():
     ap.add_argument("pfile")
     ap.add_argument("--song", help="default: the .p file's name with .song")
     ap.add_argument("--frames", type=int, default=300, help="frames of the stream to check")
+    ap.add_argument("--port", type=int, default=10000, help="ZRCP port, to run several at once")
     ap.add_argument("--timing", action="store_true",
                     help="instead, check that the player never misses a 1/50 s frame "
                          "(uses build/player.sym: build that .P last)")
@@ -83,10 +106,10 @@ def main():
     want = expected_writes(song, a.frames)
     emu = subprocess.Popen([ZESARUX, "--noconfigfile", "--machine", "ZX81", "--zx8081mem", "16",
                             "--vo", "null", "--ao", "null", "--ay-autoenable",
-                            "--enable-remoteprotocol", a.pfile],
+                            "--enable-remoteprotocol", "--remoteprotocol-port", str(a.port), a.pfile],
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
-        z = Zrcp()
+        z = Zrcp(a.port)
         # wait for the tape load to finish and the player (in line 1's REM) to run;
         # entering cpu-step mode during the load drops the connection
         for _ in range(300):
