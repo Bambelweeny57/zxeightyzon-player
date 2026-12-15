@@ -53,7 +53,7 @@ workflow are in `~/.claude/CLAUDE.md`.
 ## Layout and usage
 - `tools/build.py <tune> [--song N] [--start F --frames N] [--loop F]` (or `--test scale|tone`):
   converts the tune (`tools/ayconv.py`), assembles `src/player.asm` with sjasmplus and writes
-  `build/<name>.p`. `build/song.bin` and `build/screen.bin` are the intermediate files.
+  `build/<name>.p` (.ay: named "Game - Song"). `build/song.bin` and `build/screen.bin` are the intermediate files.
 - `tools/ayconv.py`: readers for .ay (`tools/ayfile.py` runs the tune's own player on
   `tools/z80.py`), .psg, .ym, .vtx (`tools/lha.py` unpacks LHA). Scales periods for 1.625 MHz,
   splits the registers into 9 streams (tone and volume per channel, noise, mixer, envelope),

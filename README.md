@@ -9,7 +9,7 @@ A PC tool turns AY tunes (`.ay`, `.psg`, `.ym`, `.vtx`) into a compact stream of
 Needs Python 3 and [sjasmplus](https://github.com/z00m128/sjasmplus) (set `SJASMPLUS` if it isn't in the default place).
 
 ```
-python tools/build.py tunes/Afterburner.ay --song 1     # -> build/Afterburner-1.p
+python tools/build.py tunes/Afterburner.ay --song 1     # -> build/Afterburner - Title & In-Game.p
 python tools/build.py --test scale                      # built-in test tune
 ```
 
