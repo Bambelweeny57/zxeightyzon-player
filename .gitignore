@@ -5,3 +5,5 @@ build/
 tunes/
 # ZEsarUX writes this into the working folder
 zesarux_index_menu.idx
+# Recordings of the real machine: big, and of copyrighted tunes
+video/
