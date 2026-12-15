@@ -82,10 +82,7 @@ start:
         or l
         jr nz,.release
 
-        ld hl,song_tokens
-        ld (ptr),hl
-        ld hl,ref_stack
-        ld (ref_sp),hl
+        call init
 
 .loop:
         ld hl,FRAMES            ; wait for the next frame
@@ -117,113 +114,186 @@ silence:                        ; mixer: all off; volumes 0
         djnz .vol
         ret
 
-; Play one frame of the stream.
+; Per-stream state, in one page above the program (not part of the .P file):
+;   +0 frames to wait   +1 first register   +2 stream pointer
+;   +4 low byte of the next free stack entry
+;   +5 stack of STACK_DEPTH x (tokens left, return address)
+WORK        equ 0x7D00
+STREAMS     equ 9
+STACK_DEPTH equ 5               ; = MAX_DEPTH in tools/ayconv.py
+STATE_SIZE  equ 5 + STACK_DEPTH * 3
+        ASSERT STREAMS * STATE_SIZE < 256
+
+init:
+        ld hl,WORK
+        ld de,song_header
+        ld bc,stream_regs
+.stream:
+        ld (hl),0
+        inc l
+        ld a,(bc)
+        inc bc
+        ld (hl),a
+        inc l
+        push bc
+        push hl
+        ex de,hl
+        ld c,(hl)               ; start offset
+        inc hl
+        ld b,(hl)
+        inc hl
+        ex de,hl
+        ld hl,song_data
+        add hl,bc
+        ld b,h
+        ld c,l
+        pop hl
+        ld (hl),c
+        inc l
+        ld (hl),b
+        inc l
+        pop bc
+        ld a,l
+        inc a
+        ld (hl),a               ; empty stack
+        add a,STACK_DEPTH * 3
+        ld l,a
+        cp STREAMS * STATE_SIZE
+        jr nz,.stream
+        ret
+
+stream_regs:                    ; = STREAMS in tools/ayconv.py
+        db 0, 8, 2, 9, 4, 10, 6, 7, 11
+
+; Play one frame of all streams.
 play_frame:
-        ld hl,(ptr)
+        ld hl,WORK
+.stream:
+        ld a,(hl)
+        or a
+        jr z,.active
+        dec (hl)
+        jr .next
+
+.active:
+        inc l
+        ld c,(hl)               ; C = register
+        inc l
+        ld e,(hl)
+        inc l
+        ld d,(hl)               ; DE = stream pointer
+        inc l                   ; HL -> stack pointer field
 .token:
-        ld a,(hl)
-        add a,a                 ; C = bit 7, S = bit 6
-        jr c,.special
-        ld c,(hl)               ; C = bits 0-5: registers 8-13
-        inc hl
-        jp p,.high              ; bit 6 clear: no registers 0-7
+        ld a,(de)
+        inc de
+        cp 0x40
+        jr c,.event
+        cp 0x80
+        jr c,.idle
+        cp 0xC0
+        jr nc,.end
 
-        ld d,(hl)               ; D = registers 0-7
-        inc hl
-        ld e,0
-        ld b,8
-.low:   rr d
-        jr nc,.low_skip
-        ld a,e
-        out (AY_LATCH),a
-        ld a,(hl)
-        inc hl
-        out (AY_DATA),a
-.low_skip:
-        inc e
-        djnz .low
+        and 0x3F                ; 10oooooo oooooooo nnnnnnnn: play n tokens at o
+        push bc
+        ld b,a
+        ld a,(de)
+        ld c,a
+        inc de
+        ld a,(de)
+        inc de
+        push hl
+        ld l,(hl)               ; push (n, return address)
+        ld (hl),a
+        inc l
+        ld (hl),e
+        inc l
+        ld (hl),d
+        inc l
+        ld a,l
+        pop hl
+        ld (hl),a
+        ex de,hl
+        ld hl,song_data
+        add hl,bc
+        ex de,hl
+        pop bc
+        jr .token
 
-.high:  ld e,8
-        ld b,6
-.hi:    rr c
-        jr nc,.hi_skip
-        ld a,e
-        out (AY_LATCH),a
-        ld a,(hl)
-        inc hl
-        out (AY_DATA),a
-.hi_skip:
-        inc e
-        djnz .hi
-
-        ; One token done. If inside references, count down the innermost; when it
-        ; reaches 0, return to its caller, which has then also done one token.
-        ex de,hl                ; DE = stream pointer
-        ld hl,(ref_sp)
-.count: ld a,l
-        cp low ref_stack
-        jr z,.store             ; stack empty: top level
-        dec hl
-        dec hl
-        dec hl
-        dec (hl)                ; tokens left
-        jr nz,.keep
-        inc hl                  ; finished: pop, DE = return address
+.end:   push hl                 ; 11000000 offset: end, go on at the loop point
+        ex de,hl
         ld e,(hl)
         inc hl
         ld d,(hl)
-        dec hl
-        dec hl
-        jr .count
-.keep:  inc hl
-        inc hl
-        inc hl
-.store: ld (ref_sp),hl
+        ld hl,song_data
+        add hl,de
         ex de,hl
-        ld (ptr),hl
-        ret
+        pop hl
+        jr .token
 
-.special:
-        jp m,.end               ; 11xxxxxx: end of song
-        ld a,(hl)               ; 10oooooo oooooooo nnnnnnnn: play n tokens at o
-        and 0x3F
-        ld d,a
-        inc hl
-        ld e,(hl)
-        inc hl
+.idle:  and 0x3F                ; 01nnnnnn: n + 1 frames without changes
+        ld b,a
+        jr .done
+
+.event: ld b,a                  ; 00mmmwww values: write registers, then wait w frames
+        and 7
+        push af
+        srl b
+        srl b
+        srl b
+.write: srl b
+        jr nc,.skip
+        ld a,c
+        out (AY_LATCH),a
+        ld a,(de)
+        inc de
+        out (AY_DATA),a
+.skip:  inc c
+        ld a,b
+        or a
+        jr nz,.write
+        pop bc                  ; B = frames to wait
+
+        ; One token done. If inside references, count down the innermost; when it
+        ; reaches 0, return to its caller, which has then also done one token.
+.done:  ld c,l                  ; C = low byte of the stack pointer field
+.count: ld l,c
         ld a,(hl)
-        inc hl
-        push hl                 ; push (n, return address)
-        ld hl,(ref_sp)
+        dec a
+        cp c
+        jr z,.store             ; stack empty
+        sub 2
+        ld l,a
+        dec (hl)
+        jr nz,.store
+        inc l
+        ld e,(hl)
+        inc l
+        ld d,(hl)
+        ld l,c
         ld (hl),a
-        inc hl
-        pop bc
-        ld (hl),c
-        inc hl
+        jr .count
+
+.store: ld l,c
+        dec l
+        ld (hl),d
+        dec l
+        ld (hl),e
+        dec l
+        dec l
         ld (hl),b
-        inc hl
-        ld (ref_sp),hl
-        ld hl,song_tokens
-        add hl,de
-        jp .token
-
-.end:   ld hl,(song_loop)       ; only ever at top level
-        ld de,song_tokens
-        add hl,de
-        jp .token
-
-STACK_DEPTH equ 8               ; = MAX_DEPTH in tools/ayconv.py
-ptr:        dw 0
-ref_sp:     dw 0
-ref_stack:  ds STACK_DEPTH * 3
-        ASSERT high ref_stack == high $        ; empty test compares the low byte only
+.next:  ld a,l
+        add a,STATE_SIZE
+        ld l,a
+        cp STREAMS * STATE_SIZE
+        jp nz,.stream
+        ret
 
 ; ---------------------------------------------------------------- song
 
-song_loop:
-        INCBIN "song.bin", 0, 2
-song_tokens:
-        INCBIN "song.bin", 2
+song_header:
+        INCBIN "song.bin", 0, STREAMS * 2
+song_data:
+        INCBIN "song.bin", STREAMS * 2
 
         db 0x76                 ; end of line 1
 line1_end:
@@ -255,7 +325,8 @@ vars:
         db 0x80
 end_of_file:
 
-        ; 16K ZX81: RAM ends at 0x8000; leave room for the machine stack
-        ASSERT end_of_file < 0x7E00
+        ; 16K ZX81: RAM ends at 0x8000. The player's state is at WORK, the machine
+        ; stack above it; leave BASIC some room below.
+        ASSERT end_of_file <= 0x7C80
 
         SAVEBIN "build/player.p", sysvars, end_of_file - sysvars

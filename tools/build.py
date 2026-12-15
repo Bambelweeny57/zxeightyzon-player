@@ -34,10 +34,12 @@ def main():
     subprocess.run([sys.executable, os.path.join(ROOT, "tools", "ayconv.py"), *args, "--out", build],
                    check=True)
     subprocess.run([SJASMPLUS, "--nologo", "--msg=war", "-Ibuild",
-                    "--fullpath", "--sld=build/player.sld", "--lst=build/player.lst", "src/player.asm"],
+                    "--fullpath", "--sld=build/player.sld", "--lst=build/player.lst", "--sym=build/player.sym", "src/player.asm"],
                    cwd=ROOT, check=True)
     out = os.path.join(build, name + ".p")
     shutil.copyfile(os.path.join(build, "player.p"), out)
+    shutil.copyfile(os.path.join(build, "song.bin"), os.path.join(build, name + ".song"))
+    subprocess.run([sys.executable, os.path.join(ROOT, "tools", "simcheck.py"), out], check=True)
     print(f"{os.path.relpath(out, ROOT)}: {os.path.getsize(out)} bytes")
 
 

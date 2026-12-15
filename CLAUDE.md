@@ -56,10 +56,14 @@ workflow are in `~/.claude/CLAUDE.md`.
   `build/<name>.p`. `build/song.bin` and `build/screen.bin` are the intermediate files.
 - `tools/ayconv.py`: readers for .ay (`tools/ayfile.py` runs the tune's own player on
   `tools/z80.py`), .psg, .ym, .vtx (`tools/lha.py` unpacks LHA). Scales periods for 1.625 MHz,
-  encodes frames as register deltas, compresses with nested whole-frame back-references (format
-  in the ayconv docstring) and checks the result by decoding it again.
+  splits the registers into 9 streams (tone and volume per channel, noise, mixer, envelope),
+  compresses them with nested back-references (format in the ayconv docstring) and checks the
+  result by decoding it again.
+- `tools/simcheck.py` (run by build.py): runs the assembled player in tools/z80.py for 20000
+  frames and compares every AY write with `build/<name>.song`.
 - `tools/emucheck.py build/x.p --frames N`: runs the .P headless in ZEsarUX over ZRCP, records
-  every OUT to 0xDF / 0x0F and checks them against `build/song.bin` (build that .P last).
+  every OUT to 0xDF / 0x0F and checks them against `build/<name>.song`. With `--timing` it checks
+  instead that the player never misses a frame in SLOW mode.
   ZRCP needs `enter-cpu-step` before `run`, and the checker waits for the tape load to finish
   first (entering step mode during the load drops the connection).
 - `tunes/` is git-ignored (copyrighted game music).
@@ -68,14 +72,14 @@ workflow are in `~/.claude/CLAUDE.md`.
 - ZEsarUX plays the ZON-X on the ZX81 at 1.625 MHz (440 Hz test tone measured 438 Hz), so
   scaled tunes sound right in the emulator.
 - tools/z80.py checked against ZEsarUX's own .ay player: 1480 of 1480 AY writes identical.
-- .ay loops are found by an exact repeat of the whole machine state at a frame boundary.
-- Afterburner (2 songs): exact loops, 5.3K and 7.4K compressed; .P files 6.5K and 8.6K. Song 1
-  sounds right in ZEsarUX. Song 2 sounds odd, but the same as the original .ay in ZEsarUX's
-  128K AY player, so that is the tune itself; the user dropped it.
-- D.N.A. Warrior: its player adds a pseudo-random detune to channel B every frame, so the
-  233 s tune barely repeats (39K compressed). Dropped by the user. Tunes like it would need
-  the original player running on the ZX81 instead (relocation, port patching, IX/AF' clash
-  with the SLOW-mode display).
+- .ay loops are found by an exact repeat of the whole machine state at a frame boundary, else
+  from a long repeat in the register output, else the file's length (or 10 minutes) is used.
+- 2026-12-15: 9 separate streams instead of whole frames made tunes 3 to 5 times smaller,
+  because tunes repeat per channel (Afterburner 1: 5.3K to 1.3K; Outrun 1: 24.6K to 5.7K;
+  D.N.A. Warrior: 39K to 8.6K, so it fits after all). All the music in `tunes/` now fits.
+- Player timing in ZEsarUX: 0 late frames in 4000 for Outrun 2 and D.N.A. Warrior.
+- Player state is at 0x7D00 (not in the .P), so the .P must end by 0x7C80 (ASSERT).
+- Afterburner song 2 sounds odd, but the same in the original .ay; dropped by the user.
 
 ## Status
 - [x] Tools installed (sjasmplus, ZEsarUX; DeZog by the user) 2026-12-14
@@ -84,10 +88,10 @@ workflow are in `~/.claude/CLAUDE.md`.
 - [x] Z80 player + .P output, tested in ZEsarUX (emucheck: AY writes match the stream)
 - [x] Plays on the real ZX81 + ZXEightyZON, loaded from TouchDuino 2026-12-14 (Afterburner song 1,
       pitch right at 1.625 MHz)
+- [ ] 9-stream player (2026-12-15) on the real ZX81: so far only tested in ZEsarUX
 
 ## Ideas for later (user, 2026-12-14; to think about at the weekend)
 - Run .ay files on the ZX81 itself, converting in real time (the tune's own Z80 player on the
   ZX81: relocation from 0xC000+ into 16K, Spectrum ports 0xFFFD/0xBFFD to 0xDF/0x0F (careful:
   C = 0xFD on the ZX81 turns the NMI off), period scaling, IX/AF' clash with SLOW mode).
-  Would also handle tunes like D.N.A. Warrior.
 - Three-channel level bars on screen (volumes R8-R10 per frame).

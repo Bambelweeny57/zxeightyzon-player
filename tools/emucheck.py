@@ -5,7 +5,7 @@
 
 Starts ZEsarUX headless with the remote protocol (ZRCP, port 10000), stops on every
 OUT to the ZON-X latch (0xDF) and data (0x0F) ports, and records (register, value).
-These must equal the register writes encoded in build/song.bin, frame after frame,
+These must equal the register writes encoded in build/<name>.song, frame after frame,
 including the jump back to the loop point. Slow (one round trip per OUT): a few
 thousand writes take about a minute.
 """
@@ -51,25 +51,35 @@ class Zrcp:
 
 
 def expected_writes(song, nframes):
-    loop_off = song[0] | (song[1] << 8)
-    out = []
-    for enc in ayconv.play(song[2:], loop_off, nframes):
-        h = enc[0]
-        lo = enc[1] if h & 0x40 else 0
-        regs = [r for r in range(8) if lo >> r & 1] + [8 + r for r in range(6) if h >> r & 1]
-        vals = enc[2:] if h & 0x40 else enc[1:]
-        out.extend(zip(regs, vals))
-    return out
+    return [w for frame in ayconv.play(song, nframes) for w in frame]
+
+
+def timing(z, nframes):
+    """Read FRAMES at each play_frame call: it must count down by exactly 1."""
+    sym = open(os.path.join(ROOT, "build", "player.sym")).read()
+    addr = int(sym.split("\nplay_frame: EQU 0x")[1].split()[0], 16)
+    z.cmd(f"set-breakpoint 1 PC={addr}")
+    last, late = None, []
+    for n in range(nframes):
+        z.cmd("run")
+        now = int(z.cmd("evaluate PEEK(16436)").split()[-1])
+        if last is not None and (last - now) & 0xFF != 1:
+            late.append((n, (last - now) & 0xFF))
+        last = now
+    print(f"timing: {nframes} frames, {len(late)} late {late[:10]}")
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("pfile")
-    ap.add_argument("--song", default=os.path.join(ROOT, "build", "song.bin"))
+    ap.add_argument("--song", help="default: the .p file's name with .song")
     ap.add_argument("--frames", type=int, default=300, help="frames of the stream to check")
+    ap.add_argument("--timing", action="store_true",
+                    help="instead, check that the player never misses a 1/50 s frame "
+                         "(uses build/player.sym: build that .P last)")
     a = ap.parse_args()
 
-    song = open(a.song, "rb").read()
+    song = open(a.song or os.path.splitext(a.pfile)[0] + ".song", "rb").read()
     want = expected_writes(song, a.frames)
     emu = subprocess.Popen([ZESARUX, "--noconfigfile", "--machine", "ZX81", "--zx8081mem", "16",
                             "--vo", "null", "--ao", "null", "--ay-autoenable",
@@ -87,6 +97,8 @@ def main():
             raise SystemExit("the player didn't start within 30 s")
         z.cmd("enter-cpu-step")
         z.cmd("enable-breakpoints")
+        if a.timing:
+            return timing(z, a.frames)
         z.cmd("set-breakpoint 1 OUTFIRED=1 AND PWA&FFH=DFH")
         z.cmd("set-breakpoint 2 OUTFIRED=1 AND PWA&FFH=0FH")
         # the player may already be playing: record, then find where we joined the stream
