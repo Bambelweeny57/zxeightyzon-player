@@ -7,16 +7,19 @@ Output (in --out, default build/):
   song.bin    the stream the Z80 player reads (format below)
   screen.bin  24 x 32 ZX81 characters for the display file (title, author, ...)
 
-Stream format (all offsets relative to the first token, i.e. song.bin + 2):
-  dw loop_offset          offset of the token the tune loops back to
+Stream format. The registers are split into 9 streams (STREAMS below: tone and volume
+of each channel, noise, mixer, envelope), because tunes repeat per channel rather than
+all channels at once. Offsets are relative to the data after the header:
+  9 x dw start_offset     of each stream
   tokens:
-    00hhhhhh [values]               one frame; bit n set = register 8+n written
-    01hhhhhh llllllll [values]      one frame; l bit n = register n written (0-7)
+    00mmmwww [values]               write register base+n for each mask bit n set, then
+                                    leave the stream alone for w more frames
+    01nnnnnn                        n+1 frames without changes
     10oooooo oooooooo nnnnnnnn      play the n tokens at offset o (14 bits, big-endian);
-                                    they may be references too, nested up to MAX_DEPTH
-    11xxxxxx                        end: jump to loop_offset
-  values are in register order 0..13, so R13 (envelope shape, which restarts the
-  envelope when written) always goes last.
+                                    they may be references too, nested up to MAX_DEPTH,
+                                    and may belong to another stream
+    11000000 llllllll hhhhhhhh      end: go on at offset hl (the loop point)
+  The envelope stream is last, and R13 (shape, restarts the envelope) last in it.
 """
 
 import argparse
@@ -242,58 +245,67 @@ def scale_periods(states, ratio):
         s[11], s[12] = e & 0xFF, e >> 8
 
 
-def encode_frames(states, r13, loop):
-    """Literal encoding of each frame (bytes); key frames at 0 and the loop point."""
-    out = []
-    prev = None
+# (first register, number of registers); must match stream_regs in player.asm
+STREAMS = [(0, 2), (8, 1), (2, 2), (9, 1), (4, 2), (10, 1), (6, 1), (7, 1), (11, 3)]
+MAX_DEPTH = 5       # reference nesting; must match STACK_DEPTH in player.asm
+
+
+def stream_atoms(states, r13, loop, base, count):
+    """One stream as literal tokens. Returns (tokens, index of the loop token).
+
+    The first frame and the loop frame write all registers, whatever came before.
+    """
+    events = []         # (frame, mask, values)
     for i, s in enumerate(states):
         key = i == 0 or i == loop
-        regs = [r for r in range(13) if key or s[r] != prev[r]]
-        if r13[i]:
-            regs.append(13)
-        lo = sum(1 << r for r in regs if r < 8)
-        hi = sum(1 << (r - 8) for r in regs if r >= 8)
-        b = bytearray([hi | (0x40 if lo else 0)])
-        if lo:
-            b.append(lo)
-        b.extend(s[r] for r in regs)
-        out.append(bytes(b))
-        prev = s
-    return out
-
-
-MAX_DEPTH = 8       # reference nesting; must match STACK_DEPTH in player.asm
-
-
-def compress(frames, loop, window=1000):
-    """Greedy LZ over whole frames with nested back-references.
-
-    A reference replays n earlier tokens (literal frames or other references), so
-    repeated patterns of patterns cost 3 bytes each. Returns (tokens, loop offset).
-    """
-    ids = {}
-    fid = [ids.setdefault(f, len(ids)) for f in frames]
-    out = bytearray()
-    toks = []           # (output offset, first frame, frame count, size, depth)
-    index = {}          # first frame id -> token indexes starting with it
-    loop_off = 0
-    i = 0
-    n = len(frames)
-    while i < n:
+        regs = [r for r in range(base, base + count)
+                if (r13[i] if r == 13 else key or s[r] != states[i - 1][r])]
+        if regs or key:
+            events.append((i, sum(1 << (r - base) for r in regs), bytes(s[r] for r in regs)))
+    atoms, loop_atom = [], 0
+    for e, (i, mask, values) in enumerate(events):
         if i == loop:
-            loop_off = len(out)
-        limit = loop if i < loop else n     # refs must not run over the loop point
-        best = None                         # (saving, token count, frames, k, depth)
-        if i != loop:
-            for k in reversed(index.get(fid[i], [])[-window:]):
+            loop_atom = len(atoms)
+        gap = (events[e + 1][0] if e + 1 < len(events) else len(states)) - i - 1
+        wait = min(gap, 7)
+        atoms.append(bytes([mask << 3 | wait]) + values)
+        gap -= wait
+        while gap:
+            n = min(gap, 64)
+            atoms.append(bytes([0x40 | (n - 1)]))
+            gap -= n
+    return atoms, loop_atom
+
+
+def compress(streams, window=1000):
+    """Greedy LZ with nested back-references over all streams: [(atoms, loop atom)].
+
+    A reference replays n earlier tokens (literals or other references), so repeated
+    patterns of patterns cost 3 bytes each. Returns header + tokens.
+    """
+    ids, aid = {}, []   # literal token -> id; ids of all streams' atoms in a row
+    out = bytearray()
+    toks = []           # (output offset, first atom, atom count, size, depth)
+    index = {}          # first atom id -> token indexes starting with it
+    starts = []
+    for atoms, loop in streams:
+        first = i = len(aid)
+        aid += [ids.setdefault(x, len(ids)) for x in atoms]
+        loop += first
+        starts.append(len(out))
+        while i < len(aid):
+            if i == loop:
+                loop_off = len(out)
+            limit = loop if i < loop else len(aid)      # don't run over the loop point
+            best = None                                 # (saving, tokens, atoms, k, depth)
+            for k in reversed(index.get(aid[i], [])[-window:]):
                 if toks[k][0] >= 0x4000:
                     continue
                 pos, size, depth, t = i, 0, 0, k
-                while t < len(toks) and t - k < 255:
+                while t < len(toks) and t - k < 255 and toks[t] is not None:
                     _, start, cnt, tsize, tdepth = toks[t]
-                    if pos + cnt > limit or fid[start:start + cnt] != fid[pos:pos + cnt]:
-                        break
-                    if tdepth + 1 > MAX_DEPTH:
+                    if (tdepth >= MAX_DEPTH or pos + cnt > limit
+                            or aid[start:start + cnt] != aid[pos:pos + cnt]):
                         break
                     pos += cnt
                     size += tsize
@@ -301,56 +313,73 @@ def compress(frames, loop, window=1000):
                     t += 1
                 if size - 3 > (best[0] if best else 0):
                     best = (size - 3, t - k, pos - i, k, depth)
-        if best:
-            _, ntok, nfr, k, depth = best
-            o = toks[k][0]
-            index.setdefault(fid[i], []).append(len(toks))
-            toks.append((len(out), i, nfr, 3, depth))
-            out += bytes([0x80 | (o >> 8), o & 0xFF, ntok])
-            i += nfr
-        else:
-            index.setdefault(fid[i], []).append(len(toks))
-            toks.append((len(out), i, 1, len(frames[i]), 0))
-            out += frames[i]
-            i += 1
-    out.append(0xC0)
-    return bytes(out), loop_off
-
-
-def play(tokens, loop_off, nframes):
-    """Decode the stream as the Z80 player does; yields each frame's encoding."""
-    ptr, stack = 0, []
-    for _ in range(nframes):
-        while True:
-            h = tokens[ptr]
-            if h & 0xC0 == 0xC0:
-                if stack:
-                    raise ValueError("end token inside a reference")
-                ptr = loop_off
-            elif h & 0x80:
-                if len(stack) >= MAX_DEPTH:
-                    raise ValueError("references nested too deep")
-                stack.append([tokens[ptr + 2], ptr + 3])
-                ptr = ((h & 0x3F) << 8) | tokens[ptr + 1]
+            index.setdefault(aid[i], []).append(len(toks))
+            if best:
+                _, ntok, cnt, k, depth = best
+                o = toks[k][0]
+                toks.append((len(out), i, cnt, 3, depth))
+                out += bytes([0x80 | (o >> 8), o & 0xFF, ntok])
+                i += cnt
             else:
-                break
-        size = 1 + (1 if h & 0x40 else 0) + bin(h & 0x3F).count("1")
-        if h & 0x40:
-            size += bin(tokens[ptr + 1]).count("1")
-        yield tokens[ptr:ptr + size]
-        ptr += size
-        while stack:
-            stack[-1][0] -= 1
-            if stack[-1][0]:
-                break
-            ptr = stack.pop()[1]
+                lit = atoms[i - first]
+                toks.append((len(out), i, 1, len(lit), 0))
+                out += lit
+                i += 1
+        out += bytes([0xC0, loop_off & 0xFF, loop_off >> 8])
+        toks.append(None)       # references can't run over the end token
+    return struct.pack("<9H", *starts) + bytes(out)
 
 
-def verify(frames, tokens, loop_off, loop):
-    expect = frames + frames[loop:] + frames[loop:loop + 1]
-    for i, (got, want) in enumerate(zip(play(tokens, loop_off, len(expect)), expect)):
-        if got != want:
-            raise SystemExit(f"internal error: stream decodes wrongly at frame {i}")
+def play(song, nframes):
+    """Decode song.bin as the Z80 player does; yields each frame's [(register, value)]."""
+    data = song[18:]
+    st = [[0, start, []] for start in struct.unpack_from("<9H", song)]     # wait, ptr, stack
+    for _ in range(nframes):
+        writes = []
+        for (base, _count), s in zip(STREAMS, st):
+            if s[0]:
+                s[0] -= 1
+                continue
+            ptr, stack = s[1], s[2]
+            while True:
+                h = data[ptr]
+                ptr += 1
+                if h >= 0xC0:
+                    ptr = data[ptr] | data[ptr + 1] << 8
+                elif h >= 0x80:
+                    if len(stack) >= MAX_DEPTH:
+                        raise ValueError("references nested too deep")
+                    stack.append([data[ptr + 1], ptr + 2])
+                    ptr = (h & 0x3F) << 8 | data[ptr]
+                else:
+                    break
+            if h >= 0x40:
+                s[0] = h & 0x3F
+            else:
+                s[0] = h & 7
+                for n in range(3):
+                    if h >> (3 + n) & 1:
+                        writes.append((base + n, data[ptr]))
+                        ptr += 1
+            while stack:
+                stack[-1][0] -= 1
+                if stack[-1][0]:
+                    break
+                ptr = stack.pop()[1]
+            s[1] = ptr
+        yield writes
+
+
+def verify(song, states, r13, loop):
+    """Play the stream, and the loop once more, and compare with the wanted registers."""
+    order = list(range(len(states))) + list(range(loop, len(states))) + [loop]
+    regs = [None] * REGS
+    for n, (i, writes) in enumerate(zip(order, play(song, len(order)))):
+        for r, v in writes:
+            regs[r] = v
+        if regs[:13] != states[i][:13] or (13 in dict(writes)) != r13[i] \
+                or (r13[i] and regs[13] != states[i][13]):
+            raise SystemExit(f"internal error: stream decodes wrongly at frame {n}")
 
 
 # ---------------------------------------------------------------- output
@@ -430,20 +459,17 @@ def main():
         tune.loop = 0
     ratio = 1.0 if a.no_scale else ZX81_AY_CLOCK / tune.clock
     scale_periods(states, ratio)
-    frames = encode_frames(states, r13, tune.loop)
-    tokens, loop_off = compress(frames, tune.loop)
-    verify(frames, tokens, loop_off, tune.loop)
-    song = struct.pack("<H", loop_off) + tokens
+    song = compress([stream_atoms(states, r13, tune.loop, *g) for g in STREAMS])
+    verify(song, states, r13, tune.loop)
 
     os.makedirs(a.out, exist_ok=True)
     with open(os.path.join(a.out, "song.bin"), "wb") as fh:
         fh.write(song)
     with open(os.path.join(a.out, "screen.bin"), "wb") as fh:
-        fh.write(screen(tune, len(frames), tune.loop, len(song)))
+        fh.write(screen(tune, len(states), tune.loop, len(song)))
 
-    raw = sum(len(f) for f in frames)
-    print(f"{tune.title!r}: {len(frames)} frames ({len(frames) / 50:.1f} s), loop at {tune.loop}, "
-          f"clock {tune.clock} Hz x {ratio:.4f}; {raw} bytes as frames, {len(song)} compressed")
+    print(f"{tune.title!r}: {len(states)} frames ({len(states) / 50:.1f} s), loop at {tune.loop}, "
+          f"clock {tune.clock} Hz x {ratio:.4f}; {len(song)} bytes")
 
 
 if __name__ == "__main__":

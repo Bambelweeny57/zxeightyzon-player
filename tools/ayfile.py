@@ -8,6 +8,8 @@ at 0x0000 that calls INIT, then INTERRUPT once per 1/50 s frame (or, if INTERRUP
 
 The loop point is found by watching the whole machine state (memory and registers)
 at each frame boundary: when it equals a state seen before, the tune has looped.
+Some players never repeat exactly (free-running counters); for those the loop is taken
+from the register output, if its tail repeats for long enough (output_loop).
 """
 
 import struct
@@ -35,6 +37,29 @@ def songs(data):
         p = first + 4 * s
         out.append((_cstr(data, _rel(data, p)), _rel(data, p + 2)))
     return out
+
+
+def output_loop(tune, min_repeat=1000):
+    """(loop frame, total frames) from the longest periodic tail of the output, or None."""
+    from ayconv import full_states
+    states, r13 = full_states(tune)
+    ids = {}
+    seq = [ids.setdefault((tuple(s[:13]), s[13] if w else None), len(ids))
+           for s, w in zip(states, r13)][::-1]
+    n = len(seq)
+    z, lo, hi = [0] * n, 0, 0       # z[p]: frames for which the tail repeats at period p
+    for i in range(1, n):
+        if i < hi:
+            z[i] = min(hi - i, z[i - lo])
+        while i + z[i] < n and seq[z[i]] == seq[i + z[i]]:
+            z[i] += 1
+        if i + z[i] > hi:
+            lo, hi = i, i + z[i]
+    good = [(z[p], -p) for p in range(1, n) if z[p] >= max(p, min_repeat)]
+    if not good:
+        return None
+    repeat, period = max(good)
+    return n - repeat + period, n - repeat
 
 
 def read_ay(data, song=None, max_frames=None, log=print):
@@ -136,6 +161,11 @@ def read_ay(data, song=None, max_frames=None, log=print):
     if loop is not None:
         t.loop = loop
         log(f"  {name}: loops after {len(t.frames)} frames back to frame {loop} "
+            f"(file says length {length})")
+    elif (found := output_loop(t)) is not None:
+        t.loop, total = found
+        t.frames = t.frames[:total]
+        log(f"  {name}: output loops after {total} frames back to frame {t.loop} "
             f"(file says length {length})")
     else:
         if length:
